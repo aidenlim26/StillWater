@@ -4,6 +4,8 @@
 <title>Stillwater acceptance checks</title>
 <base href="../">
 <script src="scene.js"></script>
+<script src="floats.js"></script>
+<script src="tests/throws.js"></script>
 <style>
 body { font: 15px/1.45 system-ui; margin: 24px; background: #f4efdf; color: #263b38; }
 h1 {font: 32px Georgia, serif; margin:0 0 10px}
@@ -87,18 +89,29 @@ async function motionCheck() {
     }
     const regularHit=feedback(false),quietHit=feedback(true);
     check(regularHit.some(v=>v>0) && regularHit.every((v,i)=>v===quietHit[i]),"Splash and ring feedback remains visible with reduced motion");
+    renderer.clear();
+    const floats=renderer.floats, duck=floats.bodies.find(b=>b.id==="teal");
+    const p=floats.position(duck), u=renderer.unit;
+    check(floats.contact(p.x,p.y,2*u,4*u)?.body===duck && !floats.contact(p.x,p.y,65*u,4*u),
+      "A low stone can touch the hull while a high stone clears it");
+    renderer.ring((p.x-28*u)/renderer.w,p.y/renderer.h);
+    renderer.tick(.01);
+    check(duck.verticalSpeed===0,"A nearby splash leaves the duck still until the ring reaches it");
+    renderer.tick(1.6);
+    check(duck.verticalSpeed<0 && duck.spin>0 && renderer.rings[0].passed.has(duck.id),
+      "The expanding wavefront lifts and tips the duck from the side it reaches");
   } finally { effects.remove(); }
 }
 async function reachDusk() {
-  rate(100);
-  await until(()=>state().elapsed>=state().duration*.83,8000);
-  rate(1);
+  await reachFraction(.83);
+  check(state().target?.kind==="stillLeaf" && state().target.opacity===1,"One stationary leaf is available in the final quarter");
   check(state().light>60 && state().mode==="playing","Dusk arrives before the "+state().duration/60+"-minute ending");
 }
 async function finish() {
   rate(9000);
   await until(()=>state().mode!=="playing");
   const s=state();
+  check(el("countdown").textContent==="0:00" && !s.charging,"Timer reaches zero and any unfinished charge is discarded");
   check(s.elapsed===s.duration,"Session stops at exactly "+s.duration+" seconds");
   key("keydown","Space");key("keyup","Space");
   await until(()=>state().mode==="done",17500);
@@ -106,7 +119,7 @@ async function finish() {
   await sleep(120);
   check(state().mode==="done" && !el("done").hidden,"Cove waits at dusk");
   el("done").click();
-  check(state().mode==="opening" && state().elapsed===0,"Done returns to a waiting opening");
+  check(state().mode==="opening" && state().elapsed===0 && el("countdown").hidden && !state().target,"Done resets timer and targets");
   rate(1);
 }
 
@@ -123,6 +136,7 @@ run.onclick=async()=>{
   try{
     check(doc().querySelector('input[value="7"]').checked,"Seven minutes selected by default");
     start(5);
+    check(el("countdown").textContent==="5:00" && !el("countdown").hidden,"Five-minute timer starts at 5:00");
     if(state().muted)el("sound").click();
     await until(()=>state().audioState==="running");
     await motionCheck();
@@ -132,7 +146,15 @@ run.onclick=async()=>{
       const ratio=Math.min(w().devicePixelRatio,3);
       check(w().innerWidth===width && w().innerHeight===height &&
         cw===Math.round(width*ratio) && ch===Math.round(height*ratio),"Canvas backing size at "+width+" × "+height);
+      const timer=el("countdown").getBoundingClientRect();
+      check(Math.abs((timer.left+timer.right)/2-width/2)<1 && timer.right<el("sound").getBoundingClientRect().left &&
+        parseFloat(w().getComputedStyle(el("countdown")).fontSize)>80,"Large timer is centred clear of controls");
       check(["sound","pause"].every(id=>{const b=el(id).getBoundingClientRect();return b.top>=0 && b.right<=width && b.bottom<=height;}),"Toolbar fits the viewport");
+      const origin=state().origin;
+      const end=pullAt(origin.x,origin.y,0,1,false);
+      check(state().charging && state().strength>.985 && end.y*height<height-12,
+        "The stone has room for a full downward pull at "+width+" × "+height);
+      pointer("pointercancel",end.x,end.y);
     }
     const aim=state().aim.x;key("keydown","ArrowLeft");
     check(state().aim.x<aim && state().keyboardAim,"Keyboard aim moves left");
@@ -147,9 +169,9 @@ run.onclick=async()=>{
     check(state().flight?.contacts===3,"Half-second hold produces three contacts");
     key("keydown","Escape");
     await until(()=>state().audioState==="suspended");
-    const frozen=state();await sleep(230);
+    const frozen=state(),pausedTime=el("countdown").textContent;await sleep(1100);
     check(state().paused && frozen.elapsed===state().elapsed && frozen.flight.age===state().flight.age &&
-      frozen.sceneTime===state().sceneTime && state().gain<.001,"Pause freezes clock, airborne stone, scene and sound");
+      frozen.sceneTime===state().sceneTime && pausedTime===el("countdown").textContent && state().gain<.001,"Pause freezes clock, airborne stone, scene and sound");
     el("resume").click();await until(()=>state().audioState==="running");
     await until(()=>!state().flight);
     el("sound").click();await until(()=>state().audioState==="suspended");
@@ -179,18 +201,39 @@ run.onclick=async()=>{
     w().dispatchEvent(new (w().Event)("blur"));
     key("keyup","Space");
     check(!state().charging && !state().flight,"Window blur discards the held throw");
+    await pullChecks();
+    await floatChecks();
     await reachDusk();
+    await finalLeafChecks();
     key("keydown","Space");await sleep(1120);const max=state().strength;
     await sleep(180);
     check(max===1 && state().strength===1,"Full strength holds steady beyond one second");
     key("keyup","Space");
     check(state().flight?.contacts===5,"Full-strength throw has five contacts");
+    const hops=state().flight.hops;
+    check(hops.every((hop,i)=>{
+      if(i===0)return true;
+      const last=hops[i-1];
+      return hop.height<last.height && hop.range<last.range && hop.duration<last.duration &&
+        hop.range/hop.duration<last.range/last.duration &&
+        Math.abs(hop.height/hop.duration**2-last.height/last.duration**2)<1e-8;
+    }),"Each skip loses height, speed and range under the same gravity");
     rate(9000);await until(()=>state().mode==="settling");
     check(!!state().flight,"An airborne stone survives the time limit");
     await finish();
-    start(7);await reachDusk();await finish();
-    start(10);await reachDusk();
+    start(7);check(el("countdown").textContent==="7:00","Seven-minute timer starts at 7:00");
+    rate(20);await until(()=>state().elapsed>=55);rate(1);
+    await until(()=>el("countdown").textContent==="6:01",6500);
+    await until(()=>el("countdown").textContent==="6:00");
+    await until(()=>el("countdown").textContent==="5:59");
+    check(state().elapsed>=61 && state().elapsed<62,"Countdown passes the minute boundary without skipping a second");
+    await reachFraction(.29);await targetThrow("leaf");
+    await reachFraction(.46);check(!state().target,"A quiet interval separates the leaf and the pair");
+    await reachFraction(.53);await targetThrow("pair");
+    await reachDusk();await finish();
+    start(10);check(el("countdown").textContent==="10:00","Ten-minute timer starts at 10:00");await reachDusk();
     check(!el("hint").hidden,"An idle player reaches dusk without throwing");
+    pullAt(.6,.55,.4,.4,false);
     await finish();
     statusLine.textContent="All checks passed";
   } catch(e) {
@@ -204,9 +247,11 @@ run.onclick=async()=>{
 const tabTest=document.getElementById("tab-test"),tabResult=document.getElementById("tab-result");
 tabTest.onclick=()=>{
   tabTest.disabled=true;run.disabled=true;
-  rate(1);start(7);key("keydown","Space");
+  rate(1);start(7);
+  const origin=state().origin;
+  const end=pullAt(origin.x,origin.y,.4,.6,false);
   const wasCharging=state().charging;
-  tabResult.textContent=wasCharging ? "Space is held. Switch tabs, then return." : "Could not charge.";
+  tabResult.textContent=wasCharging ? "The stone is pulled back. Switch tabs, then return." : "Could not charge.";
   let hiddenState;
   const visibility=()=>{
     if(document.hidden) {
@@ -215,7 +260,7 @@ tabTest.onclick=()=>{
     } else {
       setTimeout(()=>{
         const s=state();
-        key("keyup","Space");
+        pointer("pointerup",end.x,end.y);
         const ok=wasCharging && hiddenState?.paused && s.paused && !s.charging &&
           !state().flight && s.elapsed===hiddenState.elapsed && el("pause-sheet").open;
         tabResult.textContent=ok ? "Passed · Tab switch discarded the charge, froze the clock and offered Resume." : "Failed tab-switch check";

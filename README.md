@@ -20,11 +20,13 @@ Open **http://127.0.0.1:4173/**. On Windows with the Python launcher, use `py -m
 
 ## Controls
 
-- Aim over water, hold the primary click, then release. A tap plunks, half a second gives a few skips, and a one-second hold reaches full strength. The pointer can stay still.
+- Grab the pale stone on its low rock ledge, pull back, and release. Pulling down-left skips up-right. A longer pull carries the stone farther and makes more skips. There is room for a full downward pull from the ledge at both laptop sizes. The gesture also works from open water. A stationary click plunks near the bank, and pulling upward cancels.
 - Glide over the water to leave a wake. Cross the reflected pines to part their reflection.
-- With the cove focused, use Left and Right to aim, hold and release Space to throw, or press Enter to make a ring.
+- With the cove focused, use Left and Right to change direction. Hold and release Space for power, with maximum strength at one second. Enter makes a ring.
 - Tab reaches the sound and pause buttons. Escape pauses or resumes. Switching tabs pauses the session until Resume. A lost focus cancels a held throw.
-- The session runs while visible and unpaused, including when you only watch. The final throw and its rings finish before Done appears. Done returns to the opening.
+- Two wooden duck decoys and a striped buoy stay on the water. Nudge a duck on its left to push it right, or on its right to push it left. It rocks, drifts, and slows. The buoy tips and swings back to its mooring. Nearby skips can rock all three as their ripples arrive.
+- Other optional targets change over the session. Land a skip in a broad ripple, brush a leaf or skim between two leaves. At dusk a single leaf stays in place.
+- The large white countdown shows the remaining minutes and seconds. The session runs while visible and unpaused, including when you only watch. The final throw and its rings finish before Done appears. Done returns to the opening.
 
 ## Browser checks
 

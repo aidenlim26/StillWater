@@ -45,6 +45,8 @@ class CoveScene {
     this.rings = [];
     this.wakes = [];
     this.splashes = [];
+    this.floats = new CoveFloats(this);
+    this.ledge = this.makeLedge();
     const rand = randomSequence(732);
     this.glints = Array.from({length: 90}, () => ({
       x: rand(), y: .26 + rand() * .62, phase: rand() * TAU,
@@ -137,7 +139,36 @@ class CoveScene {
     const near = sampleLine([[0,.882],[.06,.887],[.2,.917],[.4,.941],[.63,.961],[.84,.958],[1,.928]], imgX);
     return x >= 0 && x <= 1 && y > far + .005 && y < near - .006;
   }
-  get origin() { return {x:.435, y:.969}; }
+  get origin() { return {x:.435, y:.805}; }
+  get maxBearing() { return 1.08; }
+
+  makeLedge() {
+    const art=buffer(400,144),c=art.getContext("2d");
+    c.scale(2,2);
+    const rock=new Path2D("M7 47 Q14 38 28 35 L43 26 Q58 22 70 22 L82 18 Q98 17 110 21 L129 20 Q141 22 146 28 L163 32 Q177 35 185 44 L195 49 Q184 55 164 55 L137 59 Q112 60 89 57 L63 59 43 53 Q23 54 7 47Z");
+    c.save();c.clip(rock);
+    const base=c.createLinearGradient(94,17,99,60);
+    base.addColorStop(0,"#c4ae93");base.addColorStop(.52,"#a79885");base.addColorStop(.64,"#807b70");base.addColorStop(1,"#4e635f");
+    c.fillStyle=base;c.fillRect(0,0,200,72);
+    const facets=[["M9 47L46 32 63 32 53 40Z","#b9a38a"],["M69 23L99 20 123 25 92 27Z","#d3bea1"],
+      ["M52 42L89 33 112 34 91 40Z","#ac9b86"],["M113 28L142 25 160 33 139 35Z","#b9a38a"],
+      ["M110 43L155 33 178 40 152 45Z","#8b8175"],["M27 49L58 48 80 54 51 51Z","#6c7166"],
+      ["M102 50L124 44 148 47 135 53Z","#75847a"]];
+    for(const [d,color] of facets){c.fillStyle=color;c.fill(new Path2D(d));}
+    const rand=randomSequence(840);
+    for(let i=0;i<4600;i++){
+      c.fillStyle=rand()>.52?"rgba(246,219,181,.21)":"rgba(70,68,60,.17)";
+      c.fillRect(rand()*200,rand()*72,rand()*1.9+.2,rand()*.85+.2);
+    }
+    c.restore();return art;
+  }
+  drawLedge() {
+    const c=this.ctx,u=this.unit,x=this.origin.x*this.w,y=this.origin.y*this.h;
+    c.save();c.translate(x,y);
+    c.fillStyle="rgba(48,76,74,.40)";c.beginPath();c.ellipse(3*u,19*u,64*u,7*u,0,0,TAU);c.fill();
+    this.ellipse(0,18*u,69*u,8*u,-.05,2.95,"rgba(232,221,192,.62)",1);
+    c.drawImage(this.ledge,-73*u,-22*u,146*u,52.56*u);c.restore();
+  }
 
   makeStone() {
     const surface = buffer(240, 112);
@@ -177,23 +208,37 @@ class CoveScene {
     return surface;
   }
 
-  clear() { this.rings.length=0; this.wakes.length=0; this.splashes.length=0; }
+  clear() { this.rings.length=0; this.wakes.length=0; this.splashes.length=0; this.floats.reset(); }
 
   ring(x, y, size=1, lingering=false) {
     this.rings.push({x, y, age:0, life:lingering ? 13 : 2.7 + size*.8,
-      size, lingering});
+      size, lingering, passed:new Set()});
     // A held Enter key never repeats; keep rapid deliberate taps bounded too.
     if (this.rings.length > 60) this.rings.shift();
   }
-  splash(x, y, size, sink) {
+  splash(x, y, size, sink, direction={x:0,y:0}) {
     this.ring(x,y,size);
-    this.splashes.push({x,y,size,age:0,life:sink ? .48 : .37,sink});
+    this.splashes.push({x,y,size,age:0,life:sink ? .48 : .37,sink,direction});
   }
   wake(x,y,angle,speed) {
     this.wakes.push({x,y,angle,age:0,life:1.5,energy:clamp(speed/320,.28,1)});
     if (this.wakes.length>64) this.wakes.shift();
   }
   tick(dt) {
+    this.floats.tick(dt);
+    for(const ring of this.rings) {
+      const radius=this.ringRadius(ring,Math.min(ring.life,ring.age+dt));
+      for(const body of this.floats.bodies) {
+        if(ring.passed.has(body.id)) continue;
+        const p=this.floats.position(body);
+        const dx=p.x-ring.x*this.w,dy=(p.y-ring.y*this.h)/(.17+ring.y*.09);
+        const distance=Math.hypot(dx,dy);
+        if(distance>radius) continue;
+        ring.passed.add(body.id);
+        if(distance>6*this.unit) this.floats.wave(body,dx/distance,dy/distance,
+          ring.size*(1-ring.age/ring.life));
+      }
+    }
     for (const list of [this.wakes,this.rings,this.splashes]) {
       for (let i=list.length-1;i>=0;i--) {
         list[i].age += dt;
@@ -202,6 +247,10 @@ class CoveScene {
     }
   }
   get resolving() { return Boolean(this.rings.length || this.splashes.length || this.wakes.length); }
+  ringRadius(ring,age) {
+    const max=ring.lingering ? this.w*.143 : (37+ring.size*28)*this.unit*(.66+ring.y*.55);
+    return 2+max*(1-(1-age/ring.life)**1.5);
+  }
 
   // Sample the painted reflection in horizontal ribbons. Only the disturbed
   // patch is redrawn; the paper and shore stay fixed in the camera.
@@ -285,8 +334,7 @@ class CoveScene {
     }
     for (const ring of this.rings) {
       const t=ring.age/ring.life, x=ring.x*this.w, y=ring.y*this.h;
-      const max=ring.lingering ? this.w*.143 : (37+ring.size*28)*u*(.66+ring.y*.55);
-      const radius=2+max*(1-(1-t)**1.5), ry=radius*(.17+ring.y*.09);
+      const radius=this.ringRadius(ring,ring.age), ry=radius*(.17+ring.y*.09);
       const alpha=(1-t)**.87 * (ring.lingering?.65:.84);
       this.ellipse(x,y+.8*u,radius,ry,0,TAU,'rgba(40,72,72,'+alpha*.57+')',1.55);
       this.ellipse(x,y,radius,ry,-.28,3.99,'rgba(246,238,210,'+alpha+')',1.3);
@@ -299,8 +347,8 @@ class CoveScene {
       const size=u*(.65+s.size*.45);
       c.fillStyle='rgba(244,236,211,'+(1-t)*.94+')';
       for (let j=0;j<5;j++) {
-        const dx=(j-2)*5.2*size*t;
-        const dy=Math.sin(Math.PI*t)*(9+(j%3)*4)*size;
+        const dx=((j-2)*5.2+s.direction.x*15)*size*t;
+        const dy=4*t*(1-t)*(9+(j%3)*4)*size-s.direction.y*6*size*t;
         c.beginPath(); c.ellipse(x+dx,y-dy,1.2*size,2.3*size,(j-2)*.23,0,TAU); c.fill();
       }
       if(s.sink && t<.5){
@@ -325,37 +373,111 @@ class CoveScene {
     c.restore();
   }
 
+  drawLeaf(x,y,angle,scale) {
+    const c=this.ctx;
+    c.save(); c.translate(x,y); c.rotate(angle); c.scale(scale,scale);
+    c.fillStyle="rgba(27,53,54,.42)";
+    c.beginPath(); c.ellipse(1,2.4,22,5.4,0,0,TAU); c.fill();
+    const leaf=new Path2D();
+    leaf.moveTo(-21,1);
+    leaf.bezierCurveTo(-14,-7,-3,-11,10,-6);
+    leaf.quadraticCurveTo(19,-2,25,-4);
+    leaf.bezierCurveTo(13,6,2,11,-9,7);
+    leaf.quadraticCurveTo(-16,6,-21,1);
+    const gold=c.createLinearGradient(0,-8,2,8);
+    gold.addColorStop(0,"#f6d58e"); gold.addColorStop(.48,"#dcad63"); gold.addColorStop(1,"#b27946");
+    c.fillStyle=gold; c.fill(leaf);
+    c.strokeStyle="#635e49"; c.lineWidth=1.05; c.stroke(leaf);
+    c.beginPath(); c.moveTo(-27,4); c.quadraticCurveTo(-5,-2,22,-3);
+    c.strokeStyle="#7c6844"; c.stroke();
+    c.lineWidth=.76; c.strokeStyle="#f6deb0"; c.beginPath();
+    for(const xx of [-12,-4,4,12]) {
+      c.moveTo(xx,0); c.lineTo(xx+5,-5.5);
+      c.moveTo(xx+2,.5); c.lineTo(xx+7,3.4);
+    }
+    c.stroke(); c.restore();
+  }
+
+  drawTarget(target,time) {
+    if(!target || target.opacity<=0) return;
+    const c=this.ctx,u=this.unit,x=target.x*this.w,y=target.y*this.h;
+    const age=time-target.lastHit;
+    const response=age<2 ? Math.sin(age*Math.PI)*Math.exp(-age*1.7) : 0;
+    const turn=this.reduced.matches ? 0 : response;
+    c.save(); c.globalAlpha=target.opacity;
+    if(target.kind==="ripple") {
+      const rx=target.width*u, ry=target.height*u;
+      this.ellipse(x,y+u,rx,ry,0,TAU,"rgba(44,75,73,.8)",2.2);
+      this.ellipse(x,y,rx,ry,-.55,3.85,"#ede6c6",1.8);
+      this.ellipse(x,y,rx,ry,4.05,5.53,"#e3dec2",1.2);
+      const breath=this.reduced.matches ? 0 : Math.sin(time*.8)*1.8*u;
+      this.ellipse(x,y,rx*.74+breath,ry*.74,1.4,5.3,"rgba(241,228,186,.70)",.95);
+    } else if(target.kind==="pair") {
+      const gap=(34+13*turn)*u;
+      this.drawLeaf(x-gap,y+2*u,-.4-turn*.55,.75*u);
+      this.drawLeaf(x+gap,y-2*u,.3+turn*.55,.8*u);
+      this.ellipse(x,y+2*u,19*u,6*u,.08,2.89,"rgba(238,232,201,.54)",1);
+    } else {
+      this.ellipse(x,y+2*u,30*u,8*u,.15,2.96,"rgba(242,231,195,.65)",1);
+      const sway=target.kind==="leaf" && !this.reduced.matches ? .045*Math.sin(time*.28) : 0;
+      this.drawLeaf(x,y,-.18+sway+turn*.85,u);
+    }
+    c.restore();
+  }
+
+  drawBearing(game) {
+    const c=this.ctx,u=this.unit, pull=game.charge;
+    if(pull?.backwards) return;
+    const length=(35+50*game.strength())*u;
+    c.save();
+    const launch=game.launchPosition(game.strength());
+    c.translate(launch.x*this.w,launch.y*this.h-5*u);
+    c.rotate(game.bearing);
+    c.beginPath();c.moveTo(0,-13*u);c.lineTo(0,-length);
+    c.moveTo(-3.5*u,-length+6*u);c.lineTo(0,-length);c.lineTo(3.5*u,-length+6*u);
+    c.lineCap="round";c.strokeStyle="rgba(39,57,53,.8)";c.lineWidth=3*u;c.stroke();
+    c.strokeStyle="#f3e8cb";c.lineWidth=1.2*u;c.stroke();c.restore();
+    if(pull?.kind==="pointer") {
+      const a=pull.anchor, p=pull.current;
+      c.save(); c.strokeStyle="rgba(244,239,217,.72)"; c.lineWidth=1*u;
+      c.beginPath(); c.moveTo(a.x*this.w,a.y*this.h); c.lineTo(p.x*this.w,p.y*this.h);c.stroke();
+      this.ellipse(a.x*this.w,a.y*this.h,4*u,3*u,0,TAU,"#f1e8d4",1.2);
+      c.restore();
+    }
+  }
+
+  flightPose(leg,age) {
+    const t=clamp(age/leg.duration,0,1);
+    return {x:mix(leg.from.x,leg.to.x,t)*this.w,ground:mix(leg.from.y,leg.to.y,t)*this.h,
+      lift:4*t*(1-t)*leg.height*this.h+(1-t)*leg.startOffset*this.unit,
+      radius:mix(leg.startSize,leg.endSize,t)*this.unit};
+  }
   render(game) {
-    const c=this.ctx,u=this.unit,bank=this.origin;
+    const c=this.ctx,u=this.unit;
     c.clearRect(0,0,this.w,this.h);
     const quiet=game.mode==="done" ? .25 : 1;
     this.drawWater(game.sceneTime,quiet);
     this.drawEffects();
+    this.drawTarget(game.target,game.sceneTime);
+    this.floats.draw(game.sceneTime,this.progress,this.reduced.matches);
+    this.drawLedge();
     const showBank=game.mode==="opening" || game.mode==="playing";
     if (showBank && !game.flight) {
       const arrive=smooth(0,.32,game.bankAge);
       const charge=game.strength();
-      const ground=bank.y*this.h;
-      const x=bank.x*this.w-(1-arrive)*13*u;
+      const launch=game.launchPosition(charge);
+      const ground=launch.y*this.h;
+      const x=launch.x*this.w-(1-arrive)*13*u;
       const angle=-.10+(game.visualAim-.5)*.30-charge*.35;
+      if(game.mode==="playing" && (game.charge || game.keyboardAim)) this.drawBearing(game);
       c.globalAlpha=arrive;
       this.drawStone(x,ground-(5+charge*6)*u,ground,31*u,angle,charge);
       c.globalAlpha=1;
     }
     if (game.flight) {
-      const f=game.flight, leg=f.legs[f.index], t=clamp(f.age/leg.duration,0,1);
-      const x=mix(leg.from.x,leg.to.x,t)*this.w;
-      const ground=mix(leg.from.y,leg.to.y,t)*this.h;
-      const lift=4*t*(1-t)*leg.height*this.h;
-      const radius=mix(leg.startSize,leg.endSize,t)*u;
-      const stoneY=ground-lift-mix(leg.startOffset,0,t)*u;
-      this.drawStone(x,stoneY,ground,radius,Math.sin(t*Math.PI*2)*.19-.1,0);
-    }
-    if (game.keyboardAim && game.mode==="playing") {
-      const x=game.aim.x*this.w,y=game.aim.y*this.h;
-      this.ellipse(x,y,13*u,4.6*u,0,TAU,"rgba(37,64,64,.75)",2.6);
-      this.ellipse(x,y,13*u,4.6*u,0,TAU,"rgba(244,239,223,.96)",1.2);
-      c.fillStyle="#f4efdf"; c.beginPath(); c.arc(x,y,1.7*u,0,TAU); c.fill();
+      const f=game.flight,leg=f.legs[f.index];
+      const p=this.flightPose(leg,f.age);
+      this.drawStone(p.x,p.ground-p.lift,p.ground,p.radius,Math.sin(f.age*13+f.index)*.14-.09,0);
     }
   }
 }

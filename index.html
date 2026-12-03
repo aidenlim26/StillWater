@@ -9,14 +9,17 @@
   <link rel="preload" as="image" href="assets/cove.webp">
   <link rel="stylesheet" href="style.css">
   <script defer src="scene.js"></script>
+  <script defer src="floats.js"></script>
   <script defer src="audio.js"></script>
   <script defer src="game.js"></script>
 </head>
 <body>
   <main id="cove" data-mode="opening">
     <canvas id="painting" aria-hidden="true"></canvas>
-    <canvas id="water" tabindex="-1" role="group" aria-label="Cove play area" aria-describedby="key-help"></canvas>
-    <p id="key-help" class="sr">Left and Right aim. Hold and release Space to skip. Enter makes a ring. Escape opens pause.</p>
+    <canvas id="water" tabindex="-1" role="group" aria-label="Cove play area" aria-describedby="key-help target-description"></canvas>
+    <p id="key-help" class="sr">Left and Right aim. Hold and release Space to skip. Enter makes a ring. A wooden duck floats to either side, with a moored buoy farther out near the centre. Escape opens pause.</p>
+    <p id="target-description" class="sr"></p>
+    <div id="countdown" role="timer" aria-label="Time remaining" aria-live="off" hidden></div>
     <section id="opening" aria-labelledby="title">
       <h1 id="title">Stillwater</h1>
       <div class="opening-actions">
@@ -37,13 +40,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13m8-13v13" stroke-width="2.6"/></svg>
       </button>
     </nav>
-    <p id="hint" hidden>Aim over the water. Hold and release to skip.</p>
+    <p id="hint" hidden>Grab the pale stone. Pull back and release to skip.</p>
     <button id="done" class="primary" type="button" hidden>Done</button>
     <p id="message" class="sr" role="status"></p>
     <dialog id="pause-sheet" aria-labelledby="pause-title">
       <h2 id="pause-title">Paused</h2>
       <dl class="reference">
-        <div><dt>Trackpad or mouse</dt><dd>Aim over water. Hold and release to skip. Glide across the surface to leave a wake.</dd></div>
+        <div><dt>Trackpad or mouse</dt><dd>Grab the pale stone or press on open water. Pull down-left to skip up-right. A longer pull carries the stone farther.</dd></div>
+        <div class="targets-help"><dt>On the water</dt><dd>Brush a wooden duck from the side to turn it. The striped buoy rocks back to its mooring. You can also skim the ripple, aim for the leaves or just watch.</dd></div>
         <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Adjust aim</dd></div>
         <div><dt><kbd>Space</kbd></dt><dd>Hold and release to skip</dd></div>
         <div><dt><kbd>Enter</kbd></dt><dd>Make a ring</dd></div>
