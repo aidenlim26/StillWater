@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Stillwater acceptance checks</title>
+<base href="../">
+<script src="scene.js"></script>
+<style>
+body { font: 15px/1.45 system-ui; margin: 24px; background: #f4efdf; color: #263b38; }
+h1 {font: 32px Georgia, serif; margin:0 0 10px}
+button {font:inherit; padding:6px 15px}
+#preview {position:relative;width:100%;height:290px;overflow:hidden;margin:16px 0}
+iframe {position:absolute;left:0;top:0;transform-origin:0 0;border:0}
+li {margin:.18em 0}
+</style>
+<h1>Stillwater acceptance checks</h1>
+<p>Run this page on localhost. The session clock accelerates while throws, ripples and audio use real time.</p>
+<button id="run" disabled>Run checks</button> <strong id="status">Loading cove…</strong>
+<div id="preview"><iframe title="Game under test" src="index.html?dev" allow="autoplay" width="1280" height="720"></iframe></div>
+<ol id="results"></ol>
+<button id="tab-test" disabled>Test switching tabs</button> <span id="tab-result"></span>
+<script>
+"use strict";
+const frame=document.querySelector("iframe");
+const run=document.querySelector("#run"),statusLine=document.querySelector("#status");
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const w=()=>frame.contentWindow, doc=()=>frame.contentDocument;
+const el=id=>doc().getElementById(id);
+const state=()=>w().stillwaterDev.read();
+const rate=n=>w().stillwaterDev.clock(n);
+function log(text) {
+  const item=document.createElement("li");item.textContent=text;results.append(item);
+}
+function check(ok,label){if(!ok)throw Error(label);log("Passed · "+label);}
+async function until(predicate,timeout=4500) {
+  const end=performance.now()+timeout;
+  while(!predicate()) {
+    if(performance.now()>end)throw Error("Timed out waiting for "+predicate.toString());
+    await sleep(16);
+  }
+}
+function layout(width,height) {
+  frame.width=width;frame.height=height;
+  frame.style.transform="scale("+Math.min(preview.clientWidth/width,preview.clientHeight/height)+")";
+}
+function key(type,code,repeat=false) {
+  const value={Space:" ",ArrowLeft:"ArrowLeft",ArrowRight:"ArrowRight"}[code]||code;
+  el("water").dispatchEvent(new (w().KeyboardEvent)(type,{code,key:value,bubbles:true,cancelable:true,repeat}));
+}
+function move(x,y,target=el("water")) {
+  target.dispatchEvent(new (w().PointerEvent)("pointermove",{isPrimary:true,pointerType:"mouse",
+    clientX:x*w().innerWidth,clientY:y*w().innerHeight,bubbles:true}));
+}
+function start(minutes) {
+  doc().querySelector('input[value="'+minutes+'"]').click();
+  el("begin").click();
+}
+async function keyboardThrow(ms) {
+  key("keydown","Space");
+  await sleep(ms);
+  key("keyup","Space");
+}
+async function motionCheck() {
+  const base=document.createElement("canvas"), effects=document.createElement("canvas");
+  effects.style.cssText="width:640px;height:360px;position:absolute;left:-1500px;top:0";
+  document.body.append(effects);
+  try {
+    const renderer=new CoveScene(base,effects);
+    await renderer.load();
+    const c=renderer.ctx, d=renderer.dpr;
+    function sample() {
+      return c.getImageData(0,Math.round(105*d),Math.round(376*d),Math.round(180*d)).data;
+    }
+    function ambientChange(reduce) {
+      renderer.reduced={matches:reduce};
+      c.clearRect(0,0,640,360); renderer.drawWater(1,1); const first=sample();
+      c.clearRect(0,0,640,360); renderer.drawWater(3,1); const second=sample();
+      let delta=0;
+      for(let i=3;i<first.length;i+=4) delta+=Math.abs(first[i]-second[i]);
+      return delta;
+    }
+    const normal=ambientChange(false), reduced=ambientChange(true);
+    check(normal>0 && reduced<normal*.5,"Simulated reduced motion quiets ambient wavelets");
+    renderer.splash(.42,.55,1,true); renderer.tick(.14);
+    function feedback(reduce) {
+      renderer.reduced={matches:reduce};
+      c.clearRect(0,0,640,360);renderer.drawEffects();return sample();
+    }
+    const regularHit=feedback(false),quietHit=feedback(true);
+    check(regularHit.some(v=>v>0) && regularHit.every((v,i)=>v===quietHit[i]),"Splash and ring feedback remains visible with reduced motion");
+  } finally { effects.remove(); }
+}
+async function reachDusk() {
+  rate(100);
+  await until(()=>state().elapsed>=state().duration*.83,8000);
+  rate(1);
+  check(state().light>60 && state().mode==="playing","Dusk arrives before the "+state().duration/60+"-minute ending");
+}
+async function finish() {
+  rate(9000);
+  await until(()=>state().mode!=="playing");
+  const s=state();
+  check(s.elapsed===s.duration,"Session stops at exactly "+s.duration+" seconds");
+  key("keydown","Space");key("keyup","Space");
+  await until(()=>state().mode==="done",17500);
+  check(!state().flight && !state().rings && !state().wakes && state().light===240,"Done appears after everything lands and fades");
+  await sleep(120);
+  check(state().mode==="done" && !el("done").hidden,"Cove waits at dusk");
+  el("done").click();
+  check(state().mode==="opening" && state().elapsed===0,"Done returns to a waiting opening");
+  rate(1);
+}
+
+frame.addEventListener("load",async()=>{
+  try{
+    layout(1280,720);
+    await until(()=>w().stillwaterDev && !el("begin").disabled);
+    run.disabled=false;document.getElementById("tab-test").disabled=false;statusLine.textContent="Ready";
+  } catch(e){statusLine.textContent=e.message;}
+});
+run.onclick=async()=>{
+  run.disabled=true;document.getElementById("tab-test").disabled=true;results.replaceChildren();statusLine.textContent="Running";
+  const priorMute=state().muted;
+  try{
+    check(doc().querySelector('input[value="7"]').checked,"Seven minutes selected by default");
+    start(5);
+    if(state().muted)el("sound").click();
+    await until(()=>state().audioState==="running");
+    await motionCheck();
+    for(const [width,height] of [[1280,720],[1440,900]]) {
+      layout(width,height);await sleep(100);
+      const [cw,ch]=state().canvas;
+      const ratio=Math.min(w().devicePixelRatio,3);
+      check(w().innerWidth===width && w().innerHeight===height &&
+        cw===Math.round(width*ratio) && ch===Math.round(height*ratio),"Canvas backing size at "+width+" × "+height);
+      check(["sound","pause"].every(id=>{const b=el(id).getBoundingClientRect();return b.top>=0 && b.right<=width && b.bottom<=height;}),"Toolbar fits the viewport");
+    }
+    const aim=state().aim.x;key("keydown","ArrowLeft");
+    check(state().aim.x<aim && state().keyboardAim,"Keyboard aim moves left");
+    key("keydown","ArrowRight");key("keydown","Enter");
+    check(state().aim.x>=aim-.0001 && state().rings===1,"Right restores aim and Enter makes one ring");
+    key("keydown","Enter",true);
+    check(state().rings===1,"Held Enter makes one ring");
+    await keyboardThrow(36);
+    check(state().flight?.contacts===1 && el("hint").hidden,"Quick release gives a single plunk and removes the hint");
+    await until(()=>!state().flight);
+    await keyboardThrow(510);
+    check(state().flight?.contacts===3,"Half-second hold produces three contacts");
+    key("keydown","Escape");
+    await until(()=>state().audioState==="suspended");
+    const frozen=state();await sleep(230);
+    check(state().paused && frozen.elapsed===state().elapsed && frozen.flight.age===state().flight.age &&
+      frozen.sceneTime===state().sceneTime && state().gain<.001,"Pause freezes clock, airborne stone, scene and sound");
+    el("resume").click();await until(()=>state().audioState==="running");
+    await until(()=>!state().flight);
+    el("sound").click();await until(()=>state().audioState==="suspended");
+    check(state().muted && state().gain<.001,"Mute fades output and suspends the real audio context");
+    el("sound").click();await until(()=>state().gain>.5);
+    check(!state().muted,"Unmute restores the audio gain");
+    move(.735,.52);
+    for(let i=1;i<=16;i++){await sleep(30);move(.735+i*.002,.52+i*.0007);}
+    check(state().reflectionWakes>0,"Slow movement generates a wake inside the pine reflection");
+    await new Promise(w().requestAnimationFrame.bind(w()));
+    const ratio=state().canvas[0]/w().innerWidth;
+    const patch=[Math.floor(.74*state().canvas[0]),Math.floor(.52*state().canvas[1]),
+      Math.ceil(35*ratio),Math.ceil(8*ratio)];
+    const top=el("water").getContext("2d").getImageData(...patch).data;
+    const base=el("painting").getContext("2d").getImageData(...patch).data;
+    let displaced=0;
+    for(let i=0;i<top.length;i+=4) {
+      if(top[i+3]>250 && Math.abs(top[i]-base[i])+Math.abs(top[i+1]-base[i+1])+Math.abs(top[i+2]-base[i+2])>7) displaced++;
+    }
+    check(displaced>5,"Reflection pixels shift within the wake");
+    await sleep(1650);
+    check(state().wakes===0,"Wake fades after the pointer stops");
+    move(.75,.54,el("sound"));move(.78,.54,el("sound"));
+    check(state().wakes===0,"Crossing a control creates no wake");
+    key("keydown","Space");move(.73,.52);move(.75,.53);
+    check(state().charging && state().wakes===0,"Charging suppresses the wake");
+    w().dispatchEvent(new (w().Event)("blur"));
+    key("keyup","Space");
+    check(!state().charging && !state().flight,"Window blur discards the held throw");
+    await reachDusk();
+    key("keydown","Space");await sleep(1120);const max=state().strength;
+    await sleep(180);
+    check(max===1 && state().strength===1,"Full strength holds steady beyond one second");
+    key("keyup","Space");
+    check(state().flight?.contacts===5,"Full-strength throw has five contacts");
+    rate(9000);await until(()=>state().mode==="settling");
+    check(!!state().flight,"An airborne stone survives the time limit");
+    await finish();
+    start(7);await reachDusk();await finish();
+    start(10);await reachDusk();
+    check(!el("hint").hidden,"An idle player reaches dusk without throwing");
+    await finish();
+    statusLine.textContent="All checks passed";
+  } catch(e) {
+    statusLine.textContent="Failed";log(e.message);console.error(e);
+  } finally {
+    document.getElementById("tab-test").disabled=state().mode!=="opening";
+    if(state().muted!==priorMute)el("sound").click();
+  }
+};
+
+const tabTest=document.getElementById("tab-test"),tabResult=document.getElementById("tab-result");
+tabTest.onclick=()=>{
+  tabTest.disabled=true;run.disabled=true;
+  rate(1);start(7);key("keydown","Space");
+  const wasCharging=state().charging;
+  tabResult.textContent=wasCharging ? "Space is held. Switch tabs, then return." : "Could not charge.";
+  let hiddenState;
+  const visibility=()=>{
+    if(document.hidden) {
+      // Let the child receive the same visibility transition first.
+      setTimeout(()=>{hiddenState=state();},0);
+    } else {
+      setTimeout(()=>{
+        const s=state();
+        key("keyup","Space");
+        const ok=wasCharging && hiddenState?.paused && s.paused && !s.charging &&
+          !state().flight && s.elapsed===hiddenState.elapsed && el("pause-sheet").open;
+        tabResult.textContent=ok ? "Passed · Tab switch discarded the charge, froze the clock and offered Resume." : "Failed tab-switch check";
+        document.removeEventListener("visibilitychange",visibility);
+      },100);
+    }
+  };
+  document.addEventListener("visibilitychange",visibility);
+  window.open("tests/other-tab.html","_blank","noopener");
+};
+</script>
+</html>

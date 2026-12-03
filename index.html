@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#527d80">
+  <title>Stillwater</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='13' fill='%23344c49'/%3E%3Cellipse cx='24' cy='28' rx='17' ry='6' fill='none' stroke='%23eac6a5' stroke-width='2'/%3E%3Cellipse cx='24' cy='23' rx='9' ry='4' transform='rotate(-12 24 23)' fill='%23f4efdf'/%3E%3C/svg%3E">
+  <link rel="preload" as="image" href="assets/cove.webp">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="scene.js"></script>
+  <script defer src="audio.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main id="cove" data-mode="opening">
+    <canvas id="painting" aria-hidden="true"></canvas>
+    <canvas id="water" tabindex="-1" role="group" aria-label="Cove play area" aria-describedby="key-help"></canvas>
+    <p id="key-help" class="sr">Left and Right aim. Hold and release Space to skip. Enter makes a ring. Escape opens pause.</p>
+    <section id="opening" aria-labelledby="title">
+      <h1 id="title">Stillwater</h1>
+      <div class="opening-actions">
+        <fieldset id="durations">
+          <legend class="sr">Session duration</legend>
+          <label><input type="radio" name="length" value="5"><span>5 min</span></label>
+          <label><input type="radio" name="length" value="7" checked><span>7 min</span></label>
+          <label><input type="radio" name="length" value="10"><span>10 min</span></label>
+        </fieldset>
+        <button id="begin" class="primary" type="button" disabled>Begin <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+      </div>
+    </section>
+    <nav id="tools" aria-label="Cove controls">
+      <button id="sound" type="button" class="tool" aria-label="Mute sound" aria-pressed="false" title="Mute sound">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><g id="sound-waves"><path d="M16 8a6 6 0 0 1 0 8m2.8-11a10 10 0 0 1 0 14"/></g><path id="sound-cross" d="m17 9 5 6m0-6-5 6"/></svg>
+      </button>
+      <button id="pause" type="button" class="tool" aria-label="Pause" title="Pause (Esc)" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13m8-13v13" stroke-width="2.6"/></svg>
+      </button>
+    </nav>
+    <p id="hint" hidden>Aim over the water. Hold and release to skip.</p>
+    <button id="done" class="primary" type="button" hidden>Done</button>
+    <p id="message" class="sr" role="status"></p>
+    <dialog id="pause-sheet" aria-labelledby="pause-title">
+      <h2 id="pause-title">Paused</h2>
+      <dl class="reference">
+        <div><dt>Trackpad or mouse</dt><dd>Aim over water. Hold and release to skip. Glide across the surface to leave a wake.</dd></div>
+        <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Adjust aim</dd></div>
+        <div><dt><kbd>Space</kbd></dt><dd>Hold and release to skip</dd></div>
+        <div><dt><kbd>Enter</kbd></dt><dd>Make a ring</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Pause or resume</dd></div>
+      </dl>
+      <button id="resume" class="primary" type="button" autofocus>Resume</button>
+    </dialog>
+  </main>
+</body>
+</html>
