@@ -12,29 +12,49 @@ class CoveAudio {
     if (this.ctx) return;
     const Audio=window.AudioContext || window.webkitAudioContext;
     if (!Audio) return;
-    try { this.ctx=new Audio(); } catch { return; }
+    try { this.ctx=new Audio({latencyHint:"balanced"}); } catch { return; }
     const ctx=this.ctx;
     this.master=ctx.createGain();
     this.master.gain.value=0;
     this.master.connect(ctx.destination);
-    const count=Math.round(ctx.sampleRate*4);
-    this.noise=ctx.createBuffer(1,count,ctx.sampleRate);
-    const samples=this.noise.getChannelData(0);
+    this.startWash(ctx,this.master);
+  }
+  startWash(ctx,output) {
+    // This low-pass wash has no high-frequency content needing the device's
+    // full sample rate. Build the noise once, before the first fade-in.
+    const rate=24000, length=rate*8, overlap=Math.round(rate*.16);
+    const noise=ctx.createBuffer(1,length,rate);
+    const samples=noise.getChannelData(0);
     const rand=randomSequence(1279);
     let brown=0;
-    for(let i=0;i<count;i++) {
+    for(let i=0;i<length+overlap;i++) {
       const white=rand()*2-1;
       brown=(brown+.045*white)/1.025;
-      samples[i]=brown*2.4+white*.14;
+      const value=brown*2.4+white*.14;
+      if(i<length) samples[i]=value;
+      else {
+        const j=i-length, angle=j/(overlap-1)*Math.PI/2;
+        samples[j]=Math.cos(angle)*value+Math.sin(angle)*samples[j];
+      }
     }
-    const blend=Math.round(ctx.sampleRate*.09);
-    for(let i=0;i<blend;i++) samples[count-blend+i]=mix(samples[count-blend+i],samples[0],i/blend);
+    this.noise=noise;
     const bed=ctx.createBufferSource();
-    bed.buffer=this.noise; bed.loop=true;
+    bed.buffer=noise; bed.loop=true;
     this.filter=ctx.createBiquadFilter();
-    this.filter.type="lowpass"; this.filter.frequency.value=1200; this.filter.Q.value=.4;
-    this.wash=ctx.createGain(); this.wash.gain.value=.10;
-    bed.connect(this.filter).connect(this.wash).connect(this.master);
+    this.filter.type="lowpass"; this.filter.frequency.value=1480; this.filter.Q.value=.4;
+    const wash=ctx.createGain(); wash.gain.value=.112;
+    this.tideLevel=ctx.createGain(); this.tideLevel.gain.value=1;
+    bed.connect(this.filter).connect(wash).connect(this.tideLevel).connect(output);
+    // Native oscillators keep the shore wash breathing between animation
+    // frames, even when a canvas redraw or another tab occupies the UI thread.
+    for(const [hz,depth] of [[.113,.025],[.062,.012]]) {
+      const lfo=ctx.createOscillator(), amount=ctx.createGain();
+      lfo.frequency.value=hz;
+      amount.gain.value=depth;
+      lfo.connect(amount).connect(wash.gain);
+      lfo.start();
+    }
+    this.lastLight=-1;
     bed.start();
   }
   activate(active, userGesture=false) {
@@ -97,9 +117,12 @@ class CoveAudio {
   update(time,progress,birds) {
     if (!this.ctx || !this.active || this.muted || this.ctx.state!=="running") return;
     const now=this.ctx.currentTime;
-    const breath=(Math.sin(time*.71)+Math.sin(time*.39)*.45+1.45)/2.9;
-    this.wash.gain.setTargetAtTime((.073+.077*breath)*(1-progress*.69),now,.21);
-    this.filter.frequency.setTargetAtTime(mix(1420,580,progress)+210*breath,now,.28);
+    const light=Math.round(progress*120);
+    if(light!==this.lastLight) {
+      this.lastLight=light;
+      this.tideLevel.gain.setTargetAtTime(1-progress*.69,now,.40);
+      this.filter.frequency.setTargetAtTime(mix(1480,640,progress),now,.40);
+    }
     if (birds && time>=this.nextBird) {
       const pan=-.57+Math.sin(time)*.17;
       this.tone(now,.21,1900,2430,.018*(1-progress*.75),pan);

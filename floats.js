@@ -6,20 +6,21 @@ class CoveFloats {
   constructor(scene) {
     this.scene=scene;
     this.specs=[
-      {id:"buoy", x:.43, y:.408, rx:12, ry:7, height:43, mass:1.75, scale:.92},
-      {id:"teal", x:.671, y:.498, rx:30, ry:10, height:27, mass:1.05, scale:1.04},
-      {id:"birch", x:.259, y:.584, rx:31, ry:10, height:27, mass:.85, scale:1.09}
+      {id:"buoy", x:.455, y:.354, rx:12, ry:7, height:43, mass:1.75, scale:1.09},
+      {id:"teal", x:.68, y:.370, rx:30, ry:10, height:27, mass:1.05, scale:1.20},
+      {id:"birch", x:.345, y:.397, rx:31, ry:10, height:27, mass:.85, scale:1.24}
     ];
     this.sprites=this.specs.map(s=>this.paint(s.id));
     this.reset();
   }
   reset() {
     this.bodies=this.specs.map((s,i)=>({...s,index:i,dx:0,dy:0,vx:0,vy:0,roll:0,spin:0,
-      bob:0,verticalSpeed:0,wet:0}));
+      swellX:0,swellY:0,swellLift:0,swellTilt:0,bob:0,verticalSpeed:0,wet:0}));
   }
   position(body) {
     const s=this.scene;
-    return {x:body.x*s.w+body.dx*s.unit,y:body.y*s.h+body.dy*s.unit};
+    return {x:body.x*s.w+(body.dx+body.swellX)*s.unit,
+      y:body.y*s.h+(body.dy+body.swellY)*s.unit};
   }
   // Exact underdamped spring solution. The mooring, roll and buoyancy
   // therefore settle at the same pace on slow and fast displays.
@@ -31,24 +32,32 @@ class CoveFloats {
     body[velocity]=decay*(frequency*(b*cosine-x*sine)-damping*next);
   }
   tick(dt) {
-    if(dt<=0) return;
+    if(dt<0) return;
     for(const b of this.bodies) {
       if(b.id==="buoy") {
         this.spring(b,"dx","vx",1.25,1.55,dt);
         this.spring(b,"dy","vy",1.25,1.55,dt);
       } else {
-        const decay=Math.exp(-1.55*dt);
-        b.dx+=b.vx*(1-decay)/1.55;b.dy+=b.vy*(1-decay)/1.55;
-        b.vx*=decay;b.vy*=decay;
-        // The shallow margins keep the decoys within another throw's reach.
-        const s=this.scene,p=this.position(b);
-        const far=.375*s.h,near=(s.origin.y-.12)*s.h;
-        const crossRange=(s.origin.y*s.h-clamp(p.y,far,near))*Math.tan(s.maxBearing-.025);
-        const left=Math.max(.13*s.w,s.origin.x*s.w-crossRange);
-        const right=Math.min(.87*s.w,s.origin.x*s.w+crossRange);
-        if(p.x<left || p.x>right){b.dx=(clamp(p.x,left,right)-b.x*s.w)/s.unit;b.vx*= -.25;}
-        if(p.y<far || p.y>near){b.dy=(clamp(p.y,far,near)-b.y*s.h)/s.unit;b.vy*= -.25;}
+        // A loose decoy carries momentum first, then drifts back with the cove's current.
+        this.spring(b,"dx","vx",.62,.40,dt);
+        this.spring(b,"dy","vy",.62,.40,dt);
       }
+      const s=this.scene;
+      const wave=s.swellAt(b.x+b.dx*s.unit/s.w,b.y+b.dy*s.unit/s.h,s.swellTime);
+      const freedom=b.id==="buoy" ? .30 : 1;
+      const motion=s.swellStrength;
+      b.swellX=wave.side*17*motion*freedom;
+      b.swellY=wave.surge*12*motion*freedom;
+      b.swellLift=-wave.lift*2.2*motion;
+      b.swellTilt=wave.side*.044*motion;
+      // Leave enough open water on the shoreward part of each orbit for the
+      // player to repeat a throw, including after several strikes or a resize.
+      const p=this.position(b);
+      const y=clamp(p.y,(s.farWater+.008)*s.h,(s.origin.y-s.nearThrowDepth-.007)*s.h);
+      const reach=(s.origin.y*s.h-y)*Math.tan(s.maxBearing-.01);
+      const x=clamp(p.x,Math.max(.10*s.w,s.origin.x*s.w-reach),Math.min(.90*s.w,s.origin.x*s.w+reach));
+      if(x!==p.x){b.dx+=(x-p.x)/s.unit;b.vx*=.5;}
+      if(y!==p.y){b.dy+=(y-p.y)/s.unit;b.vy*=.5;}
       this.spring(b,"roll","spin",1.85,5.4,dt);
       this.spring(b,"bob","verticalSpeed",2.0,6.7,dt);
       b.wet=Math.max(0,b.wet-dt);
@@ -58,15 +67,20 @@ class CoveFloats {
     const s=this.scene,u=s.unit;
     for(const b of this.bodies) {
       const p=this.position(b);
-      const z=Math.max(0,lift-radius*.28);
-      if(z>b.height*u) continue;
-      // The narrow upper half of a buoy and the raised head of a duck
-      // occupy less of the water-plane footprint than the hull.
-      let cx=p.x,rx=b.rx,ry=b.ry;
-      if(z>12*u && b.id!=="buoy"){cx+=(b.id==="teal"?-16:16)*u;rx=9;ry=5;}
-      if(z>20*u && b.id==="buoy"){rx=4;ry=4;}
-      const nx=(cx-x)/(rx*u+radius*.62),ny=(p.y-y)/(ry*u+radius*.25);
+      const k=b.scale*u;
+      const height=lift+(b.bob+b.swellLift)*u;
+      // Account for the stone's lower edge and the projected face of each
+      // hull. A skim through a drawn duck should feel like contact.
+      if(height>b.height*k+8*u+radius*.40) continue;
+      const nx=(p.x-x)/(b.rx*k+6*u+radius*.80);
+      const ny=(p.y-y)/(b.ry*k+5*u+radius*.38);
       if(nx*nx+ny*ny<=1) return {body:b,nx,ny};
+      const screenY=y-lift;
+      const faceY=p.y+(b.bob+b.swellLift)*u-b.height*k*.43;
+      const faceX=(p.x-x)/(b.rx*k+radius*.70);
+      const faceHeight=(faceY-screenY)/(b.height*k*.53+radius*.38);
+      if(Math.abs(ny)<2.2 && faceX*faceX+faceHeight*faceHeight<=1)
+        return {body:b,nx:faceX,ny:clamp(ny,-1,1)};
     }
     return null;
   }
@@ -131,8 +145,8 @@ class CoveFloats {
       const p=this.position(b),sprite=this.sprites[b.index],k=b.scale*u;
       const breeze=(1-.83*smooth(.12,.84,progress))*(reduced?.12:1);
       const phase=time*.93+b.index*2.7;
-      const bob=(b.bob+Math.sin(phase)*.75*breeze)*u;
-      const tilt=clamp(b.roll,-.56,.56)+Math.sin(phase+.65)*.017*breeze;
+      const bob=(b.bob+b.swellLift)*u;
+      const tilt=clamp(b.roll,-.56,.56)+b.swellTilt;
       c.save();c.translate(p.x,p.y);
       // Reflected horizontal bands break up around the hull as it moves.
       c.save();c.globalAlpha=.20;

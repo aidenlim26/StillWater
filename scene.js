@@ -30,6 +30,9 @@ function sampleLine(points, x) {
   return points[points.length - 1][1];
 }
 
+const farShore = [[0,.249],[.61,.249],[.625,.299],[.71,.307],[.84,.32],[1,.338]];
+const nearShore = [[0,.882],[.06,.887],[.2,.917],[.4,.941],[.63,.961],[.84,.958],[1,.928]];
+
 class CoveScene {
   constructor(painting, water) {
     this.painting = painting;
@@ -45,6 +48,11 @@ class CoveScene {
     this.rings = [];
     this.wakes = [];
     this.splashes = [];
+    // Three waves travel at different speeds and angles. Their phases are
+    // picked once so neighbouring objects ride the same unbroken swell.
+    this.swellTime = 0;
+    this.swells = [[-7,29,.55,.52],[10,41,.81,.30],[4,18,.34,.18]].map(
+      ([kx,ky,speed,weight]) => ({kx,ky,speed,weight,phase:Math.random()*TAU}));
     this.floats = new CoveFloats(this);
     this.ledge = this.makeLedge();
     const rand = randomSequence(732);
@@ -111,6 +119,7 @@ class CoveScene {
     this.artW = Math.max(this.w, this.h * 1.26);
     this.left = (this.w - this.artW) / 2;
     this.unit = clamp(this.w / 1440, .76, 1.5);
+    this.waterGlints = this.glints.filter(p=>this.waterAt(p.x,p.y));
     this.ctx.setTransform(this.dpr,0,0,this.dpr,0,0);
     this.setLight(this.progress || 0, true);
   }
@@ -135,12 +144,29 @@ class CoveScene {
 
   waterAt(x, y) {
     const imgX = (x * this.w - this.left) / this.artW;
-    const far = sampleLine([[0,.249],[.61,.249],[.625,.299],[.71,.307],[.84,.32],[1,.338]], imgX);
-    const near = sampleLine([[0,.882],[.06,.887],[.2,.917],[.4,.941],[.63,.961],[.84,.958],[1,.928]], imgX);
+    const far = sampleLine(farShore,imgX);
+    const near = sampleLine(nearShore,imgX);
     return x >= 0 && x <= 1 && y > far + .005 && y < near - .006;
   }
-  get origin() { return {x:.435, y:.805}; }
-  get maxBearing() { return 1.08; }
+  get origin() { return {x:.5, y:.5+5*this.unit/this.h}; }
+  get maxBearing() { return 1.37; }
+  get farWater() { return .329; }
+  get nearThrowDepth() { return .034; }
+
+  swellAt(x,y,time) {
+    let surge=0,side=0,lift=0;
+    for(const wave of this.swells) {
+      const phase=wave.kx*x+wave.ky*y-wave.speed*time+wave.phase;
+      const orbit=Math.sin(phase)*wave.weight;
+      surge+=orbit;
+      side+=Math.sign(wave.kx)*orbit;
+      lift+=Math.cos(phase)*wave.weight;
+    }
+    return {surge,side,lift};
+  }
+  get swellStrength() {
+    return (1-.55*smooth(.20,.98,this.progress || 0))*(this.reduced.matches ? .15 : 1);
+  }
 
   makeLedge() {
     const art=buffer(400,144),c=art.getContext("2d");
@@ -208,7 +234,7 @@ class CoveScene {
     return surface;
   }
 
-  clear() { this.rings.length=0; this.wakes.length=0; this.splashes.length=0; this.floats.reset(); }
+  clear() { this.rings.length=0; this.wakes.length=0; this.splashes.length=0; this.floats.reset(); this.floats.tick(0); }
 
   ring(x, y, size=1, lingering=false) {
     this.rings.push({x, y, age:0, life:lingering ? 13 : 2.7 + size*.8,
@@ -225,6 +251,7 @@ class CoveScene {
     if (this.wakes.length>64) this.wakes.shift();
   }
   tick(dt) {
+    this.swellTime+=dt;
     this.floats.tick(dt);
     for(const ring of this.rings) {
       const radius=this.ringRadius(ring,Math.min(ring.life,ring.age+dt));
@@ -286,13 +313,14 @@ class CoveScene {
   drawWater(time, quiet) {
     const c=this.ctx, u=this.unit;
     const breeze=(1-.79*smooth(.15,.88,this.progress))*(this.reduced.matches ? .16 : 1);
-    for (const p of this.glints) {
-      if (!this.waterAt(p.x,p.y)) continue;
+    for (const p of this.waterGlints) {
       const phase=time*p.speed+p.phase;
-      const light=(.5+.5*Math.sin(phase))**3;
+      const swell=this.swellAt(p.x,p.y,time);
+      const light=(.5+.29*swell.lift+.21*Math.sin(phase))**2;
       const alpha=(.09+.31*light)*breeze*quiet;
       if (alpha<.025) continue;
-      const x=p.x*this.w+Math.sin(phase*.8)*2.8*breeze*u, y=p.y*this.h;
+      const x=p.x*this.w+(Math.sin(phase*.8)*2.8+7*swell.side)*breeze*u;
+      const y=p.y*this.h+7*swell.surge*this.swellStrength*u;
       const length=p.width*u*(.55+light)*(.65+p.y);
       c.strokeStyle='rgba(245,220,181,'+alpha+')';
       c.lineWidth=(.5+p.y*.65)*u;
@@ -456,7 +484,7 @@ class CoveScene {
     const c=this.ctx,u=this.unit;
     c.clearRect(0,0,this.w,this.h);
     const quiet=game.mode==="done" ? .25 : 1;
-    this.drawWater(game.sceneTime,quiet);
+    this.drawWater(this.swellTime,quiet);
     this.drawEffects();
     this.drawTarget(game.target,game.sceneTime);
     this.floats.draw(game.sceneTime,this.progress,this.reduced.matches);

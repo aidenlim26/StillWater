@@ -7,7 +7,7 @@ const hint=byId("hint"), message=byId("message");
 const scene=new CoveScene(byId("painting"),water);
 const audio=new CoveAudio();
 const countdown=byId("countdown"), targetDescription=byId("target-description");
-const initialBearing=.48, maxBearing=scene.maxBearing;
+const initialBearing=0, maxBearing=scene.maxBearing;
 // Bearings are measured clockwise from straight out into the cove.
 const invitations=[
   {kind:"ripple", from:0, until:.22, bearing:.48, power:.30, width:50, height:17,
@@ -50,8 +50,8 @@ function fullPullLength() { return clamp(scene.h*.135,76,124); }
 function landingPoint(bearing, power) {
   const origin=scene.origin, dx=Math.sin(bearing), dy=Math.cos(bearing);
   const sideRoom=dx<0 ? origin.x-.045 : .955-origin.x;
-  const far=Math.min((origin.y-.36)*scene.h/dy,sideRoom*scene.w/Math.max(.001,Math.abs(dx)));
-  const near=Math.min(.11*scene.h/dy,far);
+  const far=Math.min((origin.y-scene.farWater)*scene.h/dy,sideRoom*scene.w/Math.max(.001,Math.abs(dx)));
+  const near=Math.min(scene.nearThrowDepth*scene.h/dy,far);
   const distance=mix(near,far,power);
   return {x:origin.x+dx*distance/scene.w,y:origin.y-dy*distance/scene.h};
 }
@@ -170,7 +170,7 @@ function makeFlight(strength) {
   const legs=[];
   // Equal gravity for every hop. Each impact retains 72% of vertical
   // velocity and 82% of planar speed, giving shorter, lower rebounds.
-  const rebound=.72, skim=.82, gravity=1.55;
+  const rebound=.72, skim=.82, gravity=.55;
   const travelRatio=rebound*skim;
   const total=(1-travelRatio**count)/(1-travelRatio);
   let from=launch, startSize=31, distance=0, duration=.52+.30*strength;
@@ -216,7 +216,7 @@ function advanceWorld(dt, elapsedAtStart=game.elapsed, rate=0) {
       scene.floats.strike(hit,vx,vy);
       const size=clamp(.52+speed/scene.h*.35,.60,1.18);
       scene.splash(pose.x/scene.w,pose.ground/scene.h,size,true,direction);
-      audio.tick(pose.x/scene.w,size,true,game.elapsed/game.duration);
+      if(dt<.10) audio.tick(pose.x/scene.w,size,true,game.elapsed/game.duration);
       game.flight=null;game.bankAge=0;
       break;
     }
@@ -235,7 +235,7 @@ function advanceWorld(dt, elapsedAtStart=game.elapsed, rate=0) {
       }
     }
     scene.splash(leg.to.x,leg.to.y,size,end,direction);
-    audio.tick(leg.to.x,size,end,game.elapsed/game.duration);
+    if(dt<.10) audio.tick(leg.to.x,size,end,game.elapsed/game.duration);
     f.index++; f.age=0;
     if(end){game.flight=null;game.bankAge=0;}
   }
@@ -265,7 +265,7 @@ function advanceTo(now) {
       advanceWorld(dt-running);
     }
   } else if(game.mode==="settling") advanceWorld(dt);
-  else if(game.mode==="opening") game.bankAge+=dt;
+  else if(game.mode==="opening"){game.bankAge+=dt;scene.tick(dt);}
   if(game.mode==="settling" && !game.flight && !scene.resolving) {
     mode("done");
     message.textContent="The session is complete.";
@@ -414,9 +414,9 @@ if(dev) {
     read() {
       const floats=scene.floats.bodies.map(b=>{
         const p=scene.floats.position(b);
-        return {id:b.id,x:p.x/scene.w,y:p.y/scene.h,vx:b.vx,vy:b.vy,roll:b.roll,spin:b.spin,wet:b.wet};
+        return {id:b.id,x:p.x/scene.w,y:p.y/scene.h,vx:b.vx,vy:b.vy,roll:b.roll,spin:b.spin,driftX:b.dx,driftY:b.dy,wet:b.wet};
       });
-      return {floats,origin:scene.origin,mode:game.mode,paused:game.paused,elapsed:game.elapsed,duration:game.duration,
+      return {floats,origin:scene.origin,farWater:scene.farWater,nearThrowDepth:scene.nearThrowDepth,mode:game.mode,paused:game.paused,elapsed:game.elapsed,duration:game.duration,
         sceneTime:game.sceneTime,light:scene.stage,charging:!!game.charge,strength:game.strength(),
         flight:game.flight ? {leg:game.flight.index,contacts:game.flight.legs.length,age:game.flight.age,
           hops:game.flight.legs.map(leg=>({height:leg.height,duration:leg.duration,

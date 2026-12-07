@@ -28,7 +28,7 @@ async function pullChecks() {
   const t=state().target;
   pullAt(t.x,t.y,0,0);
   const short=state().flight;
-  check(short.contacts===1 && short.landing.y>t.y+.06,"Clicking a target only plunks near the bank");
+  check(short.contacts===1 && short.landing.y>t.y+.027,"Clicking a target only plunks near the bank");
   await until(()=>!state().flight);
   check(state().target.lastHit===t.lastHit,"A miss leaves the invitation in place");
   const end=pullAt(.62,.47,.48,.30,false);
@@ -45,7 +45,7 @@ async function pullChecks() {
   await until(()=>!state().flight);
   pullAt(.42,.52,-.4,.76);
   const longer=state().flight.landing;
-  check(longer.y<landing.y-.1 && longer.x<.435 && landing.x>.435,"Pull length sets distance and reversing sideways motion reverses the throw");
+  check(longer.y<landing.y-.045 && longer.x<state().origin.x && landing.x>state().origin.x,"Pull length sets distance and reversing sideways motion reverses the throw");
   await until(()=>!state().flight);
   pointer("pointerdown",.5,.54);pointer("pointerup",.5,.49);
   check(!state().flight && !state().charging,"An upward pull cancels");
@@ -83,8 +83,8 @@ function pullToward(x,y) {
   const bearing=Math.atan2(dx,up);
   const outward=Math.cos(bearing);
   const sideSpace=(dx<0 ? origin.x-.045 : .955-origin.x)*width;
-  const far=Math.min((origin.y-.36)*height/outward,sideSpace/Math.max(.001,Math.abs(Math.sin(bearing))));
-  const near=.11*height/outward;
+  const far=Math.min((origin.y-state().farWater)*height/outward,sideSpace/Math.max(.001,Math.abs(Math.sin(bearing))));
+  const near=state().nearThrowDepth*height/outward;
   pullAt(origin.x,origin.y,bearing,(Math.hypot(dx,up)-near)/(far-near));
 }
 
@@ -116,7 +116,7 @@ async function floatChecks() {
   pullToward(buoy.x-5/w().innerWidth,buoy.y);
   await until(()=>!state().flight);
   check(body("buoy").wet>1,"A throw from the raised stone strikes the buoy");
-  const offset=()=>Math.hypot((body("buoy").x-buoy.x)*w().innerWidth,(body("buoy").y-buoy.y)*w().innerHeight);
+  const offset=()=>Math.hypot(body("buoy").driftX,body("buoy").driftY);
   await sleep(540);
   const peak=offset();
   await sleep(2900);

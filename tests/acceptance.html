@@ -3,9 +3,10 @@
 <meta charset="utf-8">
 <title>Stillwater acceptance checks</title>
 <base href="../">
-<script src="scene.js"></script>
-<script src="floats.js"></script>
-<script src="tests/throws.js"></script>
+<script src="scene.js?v=2"></script>
+<script src="floats.js?v=2"></script>
+<script src="audio.js?v=2"></script>
+<script src="tests/throws.js?v=2"></script>
 <style>
 body { font: 15px/1.45 system-ui; margin: 24px; background: #f4efdf; color: #263b38; }
 h1 {font: 32px Georgia, serif; margin:0 0 10px}
@@ -17,7 +18,7 @@ li {margin:.18em 0}
 <h1>Stillwater acceptance checks</h1>
 <p>Run this page on localhost. The session clock accelerates while throws, ripples and audio use real time.</p>
 <button id="run" disabled>Run checks</button> <strong id="status">Loading cove…</strong>
-<div id="preview"><iframe title="Game under test" src="index.html?dev" allow="autoplay" width="1280" height="720"></iframe></div>
+<div id="preview"><iframe title="Game under test" src="index.html?dev&amp;v=2" allow="autoplay" width="1280" height="720"></iframe></div>
 <ol id="results"></ol>
 <button id="tab-test" disabled>Test switching tabs</button> <span id="tab-result"></span>
 <script>
@@ -61,6 +62,29 @@ async function keyboardThrow(ms) {
   await sleep(ms);
   key("keyup","Space");
 }
+async function washCheck() {
+  const rate=24000;
+  const offline=new OfflineAudioContext(1,rate*17,rate);
+  const audio=new CoveAudio();
+  audio.startWash(offline,offline.destination);
+  const pcm=(await offline.startRendering()).getChannelData(0);
+  const rms=(start,length)=>{
+    let energy=0;
+    for(let i=start;i<start+length;i++) {
+      // Measure changes between samples so a flat DC signal counts as a dropout.
+      const change=pcm[i]-pcm[i-1];
+      energy+=change*change;
+    }
+    return Math.sqrt(energy/length);
+  };
+  for(const seconds of [8,16]) {
+    const seam=seconds*rate, block=Math.round(rate*.015);
+    const reference=rms(seam-rate/2,rate/2-block);
+    const levels=[-2,-1,0,1].map(i=>rms(seam+i*block,block));
+    check(reference>0 && levels.every(v=>v>reference*.52 && v<reference*1.8),
+      "Shore audio stays continuous across the "+seconds+"-second loop boundary without animation updates");
+  }
+}
 async function motionCheck() {
   const base=document.createElement("canvas"), effects=document.createElement("canvas");
   effects.style.cssText="width:640px;height:360px;position:absolute;left:-1500px;top:0";
@@ -94,12 +118,37 @@ async function motionCheck() {
     const p=floats.position(duck), u=renderer.unit;
     check(floats.contact(p.x,p.y,2*u,4*u)?.body===duck && !floats.contact(p.x,p.y,65*u,4*u),
       "A low stone can touch the hull while a high stone clears it");
+    check(floats.contact(p.x+duck.rx*u,p.y,19*u,5*u)?.body===duck,
+      "A glancing skim at wing height touches the painted side");
     renderer.ring((p.x-28*u)/renderer.w,p.y/renderer.h);
     renderer.tick(.01);
     check(duck.verticalSpeed===0,"A nearby splash leaves the duck still until the ring reaches it");
     renderer.tick(1.6);
     check(duck.verticalSpeed<0 && duck.spin>0 && renderer.rings[0].passed.has(duck.id),
       "The expanding wavefront lifts and tips the duck from the side it reaches");
+    renderer.clear();
+    renderer.reduced={matches:false};
+    const decoy=floats.bodies.find(b=>b.id==="birch");
+    const orbit=[];
+    for(let i=0;i<240;i++){
+      renderer.tick(.1);
+      orbit.push(floats.position(decoy).y);
+    }
+    const differences=orbit.slice(1).map((y,i)=>y-orbit[i]);
+    check(Math.max(...orbit)-Math.min(...orbit)>6*u &&
+      differences.some(d=>d>.04*u) && differences.some(d=>d<-.04*u),
+      "Unstruck decoys drift both shoreward and outward on passing swells");
+    const normalOrbit=Math.hypot(decoy.swellX,decoy.swellY,decoy.swellLift);
+    renderer.reduced={matches:true};
+    renderer.tick(0);
+    check(Math.hypot(decoy.swellX,decoy.swellY,decoy.swellLift)<=normalOrbit*.16,
+      "Reduced motion softens the swell under the floating objects");
+    floats.strike({body:decoy,nx:.5,ny:-.7},100,-140);
+    renderer.tick(.8);
+    const pushed=Math.hypot(decoy.dx,decoy.dy);
+    for(let i=0;i<95;i++) renderer.tick(.1);
+    check(pushed>4 && Math.hypot(decoy.dx,decoy.dy)<pushed*.08,
+      "Water carries a displaced duck back into its starting area");
   } finally { effects.remove(); }
 }
 async function reachDusk() {
@@ -139,6 +188,7 @@ run.onclick=async()=>{
     check(el("countdown").textContent==="5:00" && !el("countdown").hidden,"Five-minute timer starts at 5:00");
     if(state().muted)el("sound").click();
     await until(()=>state().audioState==="running");
+    await washCheck();
     await motionCheck();
     for(const [width,height] of [[1280,720],[1440,900]]) {
       layout(width,height);await sleep(100);
@@ -151,6 +201,9 @@ run.onclick=async()=>{
         parseFloat(w().getComputedStyle(el("countdown")).fontSize)>80,"Large timer is centred clear of controls");
       check(["sound","pause"].every(id=>{const b=el(id).getBoundingClientRect();return b.top>=0 && b.right<=width && b.bottom<=height;}),"Toolbar fits the viewport");
       const origin=state().origin;
+      const unit=Math.max(.76,Math.min(1.5,width/1440));
+      check(origin.x*width===width/2 && Math.abs(origin.y*height-5*unit-height/2)<.01,
+        "The resting stone is centred on both axes at "+width+" × "+height);
       const end=pullAt(origin.x,origin.y,0,1,false);
       check(state().charging && state().strength>.985 && end.y*height<height-12,
         "The stone has room for a full downward pull at "+width+" × "+height);
